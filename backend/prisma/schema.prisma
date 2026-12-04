@@ -1,0 +1,537 @@
+// MatruRaksha database schema.
+// SQLite for development / initial deployment. Enumerations are stored as strings (validated with zod
+// in @matruraksha/shared) so that switching `provider` to "postgresql" needs no model changes.
+// JSON-ish columns are TEXT containing JSON for the same reason.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id                String   @id @default(uuid())
+  phone             String   @unique
+  name              String
+  passwordHash      String
+  role              String // MOTHER | ASHA | ADMIN
+  status            String   @default("ACTIVE") // ACTIVE | PENDING | DISABLED
+  preferredLanguage String   @default("kn")
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  patient       Patient?
+  ashaWorker    ASHAWorker?
+  sessions      Session[]
+  deviceTokens  DeviceToken[]
+  notifications Notification[]
+  auditLogs     AuditLog[]
+  messages      Message[]       @relation("MessageSender")
+  checkins      HealthCheckin[] @relation("CheckinSubmitter")
+
+  @@index([role, status])
+}
+
+model Session {
+  id        String    @id @default(uuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime  @default(now())
+  expiresAt DateTime
+  revokedAt DateTime?
+  userAgent String?
+
+  @@index([userId])
+}
+
+model DeviceToken {
+  id        String   @id @default(uuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  token     String   @unique
+  platform  String // android | web
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([userId])
+}
+
+model ASHAWorker {
+  id        String   @id @default(uuid())
+  userId    String   @unique
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  ashaCode  String   @unique
+  village   String
+  district  String
+  subCentre String?
+  phc       String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  patients        Patient[]
+  visits          ASHAVisit[]
+  referrals       Referral[]
+  emergencyEvents EmergencyEvent[]
+
+  @@index([district, village])
+}
+
+model Patient {
+  id                    String    @id @default(uuid())
+  userId                String?   @unique
+  user                  User?     @relation(fields: [userId], references: [id], onDelete: SetNull)
+  patientCode           String    @unique
+  name                  String
+  age                   Int?
+  phone                 String
+  village               String
+  district              String
+  address               String?
+  bloodGroup            String?
+  assignedAshaId        String?
+  assignedAsha          ASHAWorker? @relation(fields: [assignedAshaId], references: [id], onDelete: SetNull)
+  consentDataProcessing Boolean   @default(false)
+  consentSms            Boolean   @default(false)
+  consentGivenAt        DateTime?
+  consentVersion        String?
+  latestRiskLevel       String? // denormalised for dashboards: GREEN | YELLOW | RED
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+  deletedAt             DateTime?
+
+  pregnancies       Pregnancy[]
+  familyContacts    FamilyContact[]
+  checkins          HealthCheckin[]
+  observations      HealthObservation[]
+  riskAssessments   RiskAssessment[]
+  ancVisits         ANCVisit[]
+  reminders         MedicineReminder[]
+  reminderLogs      ReminderLog[]
+  vaccinations      Vaccination[]
+  pmsmaVisits       PMSMAVisit[]
+  ashaVisits        ASHAVisit[]
+  referrals         Referral[]
+  emergencyEvents   EmergencyEvent[]
+  messages          Message[]
+
+  @@index([assignedAshaId])
+  @@index([district, village])
+  @@index([latestRiskLevel])
+  @@index([updatedAt])
+}
+
+model FamilyContact {
+  id          String    @id
+  patientId   String
+  patient     Patient   @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  name        String
+  relation    String
+  phone       String
+  isPrimary   Boolean   @default(false)
+  notifyOnSos Boolean   @default(true)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  deletedAt   DateTime?
+
+  @@index([patientId])
+  @@index([updatedAt])
+}
+
+model Pregnancy {
+  id              String    @id
+  patientId       String
+  patient         Patient   @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  lmpDate         String? // YYYY-MM-DD
+  eddDate         String // YYYY-MM-DD
+  gravida         Int?
+  para            Int?
+  status          String    @default("ACTIVE") // ACTIVE | DELIVERED | ENDED
+  rchId           String?
+  highRiskFactors String    @default("[]") // JSON array
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+  deletedAt       DateTime?
+
+  checkins HealthCheckin[]
+
+  @@index([patientId, status])
+  @@index([updatedAt])
+}
+
+model HealthCheckin {
+  id                  String    @id // client-generated UUID (idempotent)
+  patientId           String
+  patient             Patient   @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  pregnancyId         String?
+  pregnancy           Pregnancy? @relation(fields: [pregnancyId], references: [id], onDelete: SetNull)
+  submittedById       String
+  submittedBy         User      @relation("CheckinSubmitter", fields: [submittedById], references: [id])
+  source              String // MOTHER_APP | ASHA_VISIT
+  language            String
+  pregnancyWeek       Int?
+  medicinesTaken      Boolean?
+  checkupAttended     Boolean?
+  voiceTranscript     String?
+  transcriptConfirmed Boolean   @default(false)
+  notes               String?
+  recordedAt          DateTime
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+  deletedAt           DateTime?
+
+  symptoms       SymptomReport[]
+  observations   HealthObservation[]
+  riskAssessment RiskAssessment?
+
+  @@index([patientId, recordedAt])
+  @@index([updatedAt])
+}
+
+model SymptomReport {
+  id          String        @id @default(uuid())
+  checkinId   String
+  checkin     HealthCheckin @relation(fields: [checkinId], references: [id], onDelete: Cascade)
+  code        String
+  present     Boolean
+  inputMethod String // PICTURE | VOICE | TEXT | ASHA
+  createdAt   DateTime      @default(now())
+
+  @@unique([checkinId, code])
+}
+
+model HealthObservation {
+  id           String         @id @default(uuid())
+  patientId    String
+  patient      Patient        @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  checkinId    String?
+  checkin      HealthCheckin? @relation(fields: [checkinId], references: [id], onDelete: Cascade)
+  ashaVisitId  String?
+  type         String // BP_SYSTOLIC | BP_DIASTOLIC | TEMPERATURE_C | WEIGHT_KG | HB_G_DL
+  value        Float
+  unit         String
+  recordedById String
+  recordedAt   DateTime
+  createdAt    DateTime       @default(now())
+
+  @@index([patientId, type, recordedAt])
+}
+
+model RiskAssessment {
+  id               String         @id @default(uuid())
+  patientId        String
+  patient          Patient        @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  checkinId        String?        @unique
+  checkin          HealthCheckin? @relation(fields: [checkinId], references: [id], onDelete: Cascade)
+  level            String // GREEN | YELLOW | RED
+  detectedSigns    String // JSON
+  reasons          String // JSON
+  followUps        String         @default("[]")
+  recommendedAction String
+  ruleSetVersion   String
+  escalationStatus String // NOT_REQUIRED | PENDING | NOTIFIED | ACKNOWLEDGED
+  assessedAt       DateTime
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+
+  @@index([patientId, assessedAt])
+  @@index([level, assessedAt])
+}
+
+model ANCVisit {
+  id            String    @id
+  patientId     String
+  patient       Patient   @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  visitNumber   Int
+  scheduledDate String?
+  completedDate String?
+  facility      String?
+  status        String
+  notes         String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  deletedAt     DateTime?
+
+  @@index([patientId])
+  @@index([updatedAt])
+}
+
+model MedicineReminder {
+  id              String    @id
+  patientId       String
+  patient         Patient   @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  type            String
+  title           String
+  notes           String?
+  scheduleType    String
+  timeOfDay       String
+  startDate       String
+  endDate         String?
+  nextDueAt       DateTime
+  status          String
+  snoozedUntil    DateTime?
+  lastCompletedAt DateTime?
+  createdById     String?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+  deletedAt       DateTime?
+
+  logs ReminderLog[]
+
+  @@index([patientId, status])
+  @@index([updatedAt])
+}
+
+model ReminderLog {
+  id         String           @id
+  reminderId String
+  reminder   MedicineReminder @relation(fields: [reminderId], references: [id], onDelete: Cascade)
+  patientId  String
+  patient    Patient          @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  action     String // DONE | SNOOZED | SKIPPED
+  at         DateTime
+  createdAt  DateTime         @default(now())
+  updatedAt  DateTime         @updatedAt
+
+  @@index([patientId, at])
+  @@index([updatedAt])
+}
+
+model Vaccination {
+  id        String    @id
+  patientId String
+  patient   Patient   @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  vaccine   String
+  dueDate   String?
+  givenDate String?
+  status    String
+  notes     String?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  @@index([patientId])
+  @@index([updatedAt])
+}
+
+model PMSMAVisit {
+  id            String    @id
+  patientId     String
+  patient       Patient   @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  scheduledDate String
+  attendedDate  String?
+  facility      String?
+  status        String
+  findings      String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  deletedAt     DateTime?
+
+  @@index([patientId])
+  @@index([updatedAt])
+}
+
+model ASHAVisit {
+  id              String     @id
+  patientId       String
+  patient         Patient    @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  ashaId          String
+  asha            ASHAWorker @relation(fields: [ashaId], references: [id])
+  visitDate       DateTime
+  visitType       String
+  observations    String?
+  bpSystolic      Int?
+  bpDiastolic     Int?
+  weightKg        Float?
+  hbGdl           Float?
+  ifaTabletsGiven Int?
+  ifaAdherence    String     @default("UNKNOWN")
+  nextVisitDate   String?
+  riskLevel       String?
+  createdAt       DateTime   @default(now())
+  updatedAt       DateTime   @updatedAt
+  deletedAt       DateTime?
+
+  @@index([patientId, visitDate])
+  @@index([ashaId, nextVisitDate])
+  @@index([updatedAt])
+}
+
+model Hospital {
+  id           String   @id @default(uuid())
+  name         String
+  type         String
+  address      String   @default("")
+  village      String?
+  district     String
+  phone        String?
+  latitude     Float
+  longitude    Float
+  has24x7      Boolean  @default(false)
+  hasBloodBank Boolean  @default(false)
+  hasCEmONC    Boolean  @default(false)
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  referrals Referral[]
+
+  @@index([district])
+  @@index([updatedAt])
+}
+
+model Referral {
+  id         String      @id
+  patientId  String
+  patient    Patient     @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  ashaId     String?
+  asha       ASHAWorker? @relation(fields: [ashaId], references: [id], onDelete: SetNull)
+  hospitalId String?
+  hospital   Hospital?   @relation(fields: [hospitalId], references: [id], onDelete: SetNull)
+  reason     String
+  urgency    String
+  status     String
+  referredAt DateTime
+  outcome    String?
+  createdAt  DateTime    @default(now())
+  updatedAt  DateTime    @updatedAt
+  deletedAt  DateTime?
+
+  @@index([patientId])
+  @@index([updatedAt])
+}
+
+model EmergencyEvent {
+  id               String      @id // client-generated UUID — the same id on device and server
+  patientId        String
+  patient          Patient     @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  emergencyType    String      @default("GENERAL")
+  latitude         Float?
+  longitude        Float?
+  locationAccuracy Float?
+  locationAt       DateTime?
+  triggeredAt      DateTime
+  status           String // ACTIVE | ACKNOWLEDGED | RESOLVED | CANCELLED
+  internetAvailable Boolean
+  smsStatus        String      @default("NONE") // aggregate of SMS attempts
+  pushStatus       String      @default("NONE") // aggregate of push/in-app attempts
+  assignedAshaId   String?
+  assignedAsha     ASHAWorker? @relation(fields: [assignedAshaId], references: [id], onDelete: SetNull)
+  acknowledgedAt   DateTime?
+  acknowledgedById String?
+  resolvedAt       DateTime?
+  resolvedById     String?
+  resolutionNotes  String?
+  cancelledReason  String?
+  source           String      @default("APP") // APP | WEARABLE (future)
+  receivedAt       DateTime    @default(now())
+  createdAt        DateTime    @default(now())
+  updatedAt        DateTime    @updatedAt
+
+  deliveryAttempts EmergencyDeliveryAttempt[]
+
+  @@index([status, triggeredAt])
+  @@index([assignedAshaId, status])
+  @@index([patientId])
+  @@index([updatedAt])
+}
+
+model EmergencyDeliveryAttempt {
+  id                   String         @id
+  emergencyEventId     String
+  emergencyEvent       EmergencyEvent @relation(fields: [emergencyEventId], references: [id], onDelete: Cascade)
+  channel              String // IN_APP | PUSH | SMS_GATEWAY | SMS_DEVICE | SMS_COMPOSER | CALL_108
+  recipientType        String // ASHA | FAMILY | EMERGENCY_SERVICE
+  recipientRef         String? // userId / familyContactId
+  recipientPhoneMasked String?
+  status               String // QUEUED | ATTEMPTED | SENT_TO_PROVIDER | DELIVERED | FAILED
+  attemptCount         Int            @default(0)
+  lastError            String?
+  providerMessageId    String?
+  origin               String // DEVICE | SERVER
+  nextRetryAt          DateTime?
+  createdAt            DateTime       @default(now())
+  updatedAt            DateTime       @updatedAt
+
+  @@index([emergencyEventId])
+  @@index([status, nextRetryAt])
+  @@index([updatedAt])
+}
+
+model Notification {
+  id        String    @id @default(uuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type      String // SOS_ALERT | SOS_UPDATE | RISK_RED | RISK_YELLOW | MESSAGE | REMINDER | SYSTEM
+  title     String
+  body      String
+  data      String    @default("{}")
+  readAt    DateTime?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  @@index([userId, createdAt])
+  @@index([updatedAt])
+}
+
+model Message {
+  id        String   @id
+  patientId String
+  patient   Patient  @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  senderId  String
+  sender    User     @relation("MessageSender", fields: [senderId], references: [id])
+  body      String
+  sentAt    DateTime
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([patientId, sentAt])
+  @@index([updatedAt])
+}
+
+/// Server-side log of every operation pushed from a device outbox.
+/// Provides idempotency (same opId is never applied twice) and preserves conflicting payloads for review.
+model SyncQueue {
+  id          String    @id // client opId
+  userId      String
+  deviceId    String
+  entity      String
+  entityId    String
+  operation   String // upsert | delete
+  payload     String // JSON (as received)
+  baseUpdatedAt DateTime?
+  status      String // APPLIED | DUPLICATE | CONFLICT | REJECTED
+  error       String?
+  receivedAt  DateTime  @default(now())
+  resolvedAt  DateTime?
+
+  @@index([userId, receivedAt])
+  @@index([status])
+  @@index([entity, entityId])
+}
+
+model AuditLog {
+  id        String   @id @default(uuid())
+  actorId   String?
+  actor     User?    @relation(fields: [actorId], references: [id], onDelete: SetNull)
+  actorRole String?
+  action    String // e.g. LOGIN, PATIENT_VIEW, PATIENT_UPDATE, SOS_RESOLVE
+  entity    String?
+  entityId  String?
+  ip        String?
+  metadata  String? // JSON, never contains medical details
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
+  @@index([actorId, createdAt])
+  @@index([entity, entityId])
+}
+
+model SystemSetting {
+  key         String   @id
+  value       String // JSON
+  updatedById String?
+  updatedAt   DateTime @updatedAt
+}

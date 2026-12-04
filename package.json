@@ -1,0 +1,31 @@
+{
+  "name": "matruraksha",
+  "private": true,
+  "version": "1.0.0",
+  "description": "MatruRaksha – Smart Maternal Safety & ASHA Connect",
+  "workspaces": [
+    "packages/*",
+    "backend",
+    "apps/web",
+    "apps/mobile"
+  ],
+  "scripts": {
+    "dev:backend": "npm run dev -w @matruraksha/backend",
+    "dev:web": "npm run dev -w @matruraksha/web",
+    "db:setup": "npm run db:setup -w @matruraksha/backend",
+    "build": "npm run build -w @matruraksha/backend && npm run build -w @matruraksha/web",
+    "build:web": "npm run build -w @matruraksha/web",
+    "test": "npm run test -w @matruraksha/shared -w @matruraksha/risk-engine -w @matruraksha/translations -w @matruraksha/backend -w @matruraksha/web",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "android:sync": "npm run build -w @matruraksha/web && npm run sync -w @matruraksha/mobile",
+    "android:apk": "bash scripts/build-apk.sh"
+  },
+  "engines": {
+    "node": ">=20.19"
+  },
+  "devDependencies": {
+    "typescript": "~5.9.3",
+    "vitest": "^5.1.2",
+    "@types/node": "^22.19.0"
+  }
+}
